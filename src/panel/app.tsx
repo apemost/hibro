@@ -3,18 +3,13 @@ import {
   ConversationContent,
   ConversationEmptyState,
 } from '@/components/ai-elements/conversation';
-import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from '@/components/ai-elements/message';
-import { Tool } from '@/components/ai-elements/tool';
+import { Message, MessageContent } from '@/components/ai-elements/message';
 import { ConversationDrawer } from './conversation-drawer';
 import { MessageActions } from './message-actions';
+import { MessageParts } from './message-parts';
 import { ProviderPicker } from './provider-picker';
 import { useProviders } from './use-providers';
 import { cn } from '@/lib/utils';
-import type { HibroPart } from '@/shared/protocol';
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -28,9 +23,7 @@ import { useStickToBottomContext } from 'use-stick-to-bottom';
 import { useHibroChat } from './use-hibro-chat';
 import { useInputHistory } from './use-input-history';
 import { deriveTitle } from '@/shared/conversations';
-import { PartStreamingContext } from './part-streaming';
 import { PanelI18nProvider, usePanelI18n } from './i18n';
-import { ImageAsset } from './image-asset';
 import { SettingsIcon } from './settings-icon';
 
 const MAX_INPUT_HEIGHT = 400;
@@ -42,29 +35,6 @@ type InputResizeDrag = {
   startY: number;
   startHeight: number;
 };
-
-// Renders answer text and tool cards. Reasoning stays in the temporary run
-// readout, while the streaming flag helps fenced blocks avoid early previews.
-function MessageParts({
-  parts,
-  streaming,
-}: {
-  parts: HibroPart[];
-  streaming: boolean;
-}) {
-  return (
-    <PartStreamingContext.Provider value={streaming}>
-      {parts.map((p, i) => {
-        if (p.type === 'text') {
-          return <MessageResponse key={i}>{p.text}</MessageResponse>;
-        }
-        if (p.type === 'reasoning') return null;
-        if (p.type === 'image-asset') return <ImageAsset key={i} part={p} />;
-        return <Tool key={i} part={p} />;
-      })}
-    </PartStreamingContext.Provider>
-  );
-}
 
 // Keep the newest message visible when the run readout changes footer height.
 // Do not move the log after the user has scrolled away from the bottom.
@@ -355,10 +325,7 @@ function PanelApp() {
                 // The dots fill only dead air: the pre-first-token wait,
                 // reasoning, and the thinking gaps between tool steps. They hide
                 // while answer text streams (the text itself is the progress
-                // signal) and while a tool call is executing. A running tool
-                // card carries its own pulsing "Running" badge, driven by the
-                // tool part's input-available → output-available/output-error
-                // lifecycle, so the dots never duplicate it.
+                // signal) and while a tool group shows its running status.
                 const anyToolRunning = m.parts.some(
                   (p) =>
                     p.type === 'tool-invocation' &&
@@ -387,8 +354,8 @@ function PanelApp() {
                       {m.role === 'user' ? (
                         <CollapsibleUserMessage text={userText} />
                       ) : (
-                        <div className="msg-text">
-                          <MessageParts parts={m.parts} streaming={streaming} />
+                        <div>
+                          <MessageParts message={m} streaming={streaming} />
                           {m.errorAction === 'open-provider-settings' && (
                             <a
                               className="error-action"

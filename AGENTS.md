@@ -118,6 +118,7 @@ src/
 ├── panel.html           # Side panel entry; mounts src/panel/main.tsx
 ├── panel.css            # Tailwind v4 import + shadcn tokens + Streamdown @source + panel layout
 ├── panel/               # React panel: main.tsx (mount), app.tsx (app bar + collapsible user messages),
+│                        # message-parts.tsx (live tool groups, completed runs and final answers),
 │                        # active-tab.ts, settings-icon.tsx (shared with the popup), use-hibro-chat.ts
 │                        # (port adapter + conversation hydrate/persist/switch/rename), conversation-drawer.tsx (history
 │                        # slide-over), provider-picker.tsx (custom provider dropdown), message-actions.tsx

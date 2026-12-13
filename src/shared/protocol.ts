@@ -37,6 +37,8 @@ export type PanelErrorAction = 'open-provider-settings';
 export interface PanelMessage {
   id: string;
   role: ChatRole;
+  // Elapsed time for a tool run, absent in older conversations.
+  durationMs?: number;
   error?: boolean;
   errorAction?: PanelErrorAction;
   parts: HibroPart[];

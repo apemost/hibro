@@ -2128,11 +2128,11 @@ test('slow page reads time out without injecting or retrying the content script'
       ),
     ).toBe(1);
 
-    const card = panel
-      .locator('#log details', { hasText: 'read_page_as_markdown' })
-      .first();
-    await expect(card).toContainText('Error');
-    await expect(card).toContainText('TAB_MESSAGE_TIMEOUT');
+    const summary = panel.getByRole('button', { name: /Worked for/ });
+    await expect(summary).toContainText('Error');
+    await summary.click();
+    await expect(panel.getByText('read_page_as_markdown')).toBeVisible();
+    await expect(panel.getByText(/TAB_MESSAGE_TIMEOUT/)).toBeVisible();
 
     await control.evaluate(async (id) => {
       await Promise.race([
@@ -3936,19 +3936,16 @@ test('page questions are answered by reading the page with tools first', async (
   try {
     await panel.fill('#input', 'Summarize this page');
     await panel.click('#sendBtn');
-    // The read tool ran (its card shows the tool name) before the answer came.
-    // Tool cards are native <details> elements; there is no .tool-invocation
-    // class in the DOM.
-    const card = panel
-      .locator('#log details', { hasText: 'read_page_as_markdown' })
-      .first();
-    await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(panel.locator('#log .msg.assistant').last()).toContainText(
-      'Task finished.',
-      {
-        timeout: 30_000,
-      },
-    );
+    const log = panel.getByRole('log');
+    await expect(log.getByText('Task finished.')).toBeVisible({
+      timeout: 30_000,
+    });
+    const summary = log.getByText(/^Worked for /);
+    await expect(summary).toBeVisible();
+    const tool = log.getByText('read_page_as_markdown');
+    await expect(tool).toBeHidden();
+    await summary.click();
+    await expect(tool).toBeVisible();
     const sent = mock.userMessages[mock.userMessages.length - 1];
     expect(sent).not.toContain('Readable fixture text for extraction');
   } finally {
@@ -3957,6 +3954,235 @@ test('page questions are answered by reading the page with tools first', async (
     await fixture.close();
   }
 });
+
+test('an empty final answer after tool calls leaves a visible explanation', async ({
+  browserContext,
+  extensionId,
+}) => {
+  const { fixture, panel } = await openPanelOnFixture(
+    browserContext,
+    extensionId,
+  );
+  mock.setAgentScript(
+    [
+      {
+        name: 'get_page_overview',
+        args: {},
+        textBeforeCall: 'Checking the page.',
+      },
+    ],
+    Promise.resolve('  \n'),
+  );
+  try {
+    await panel.fill('#input', 'Review this page');
+    await panel.click('#sendBtn');
+    const log = panel.getByRole('log');
+    await expect(log.getByText(/^Worked for /)).toBeVisible();
+    await expect(log.getByText('Checking the page.')).toBeHidden();
+    await expect(
+      log.getByText(/finished without producing a final answer/),
+    ).toBeVisible();
+  } finally {
+    mock.setAgentScript([]);
+    await panel.close();
+    await fixture.close();
+  }
+});
+
+test('progress images keep their individual approvals through tool grouping and folding', async ({
+  browserContext,
+  extensionId,
+}) => {
+  const { fixture, panel } = await openPanelOnFixture(
+    browserContext,
+    extensionId,
+  );
+  const tool = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<string>();
+  const pending = Promise.withResolvers<void>();
+  const url = 'https://assets.example.org/progress.png';
+  let requests = 0;
+  await browserContext.route(url, async (route) => {
+    if (++requests === 2) await pending.promise;
+    await route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'),
+    });
+  });
+  mock.setAgentScript(
+    [
+      {
+        name: 'get_page_overview',
+        args: {},
+        textBeforeCall: `![First](${url})\n\n![Pending](${url})\n\n![Unapproved](${url})`,
+        waitBeforeCall: tool.promise,
+      },
+    ],
+    answer.promise,
+  );
+  try {
+    await panel.fill('#input', 'Show progress images');
+    await panel.click('#sendBtn');
+    const card = (name: string) => panel.getByRole('figure', { name });
+    const first = card('First').getByRole('img');
+    await card('First').getByRole('button').click();
+    await expect(first).toBeVisible();
+    const src = await first.getAttribute('src');
+    await card('Pending').getByRole('button').click();
+    await expect.poll(() => requests).toBe(2);
+
+    tool.resolve();
+    await expect(panel.getByText('1 tool call')).toBeVisible();
+    await expect(first).toHaveAttribute('src', src!);
+    await expect(card('Pending').getByRole('button')).toBeDisabled();
+    answer.resolve('Task finished.');
+    const summary = panel.getByText(/^Worked for /);
+    await expect(summary).toBeVisible();
+    await expect(first).toBeHidden();
+    pending.resolve();
+    await summary.click();
+    await expect(first).toHaveAttribute('src', src!);
+    await expect(card('Pending').getByRole('img')).toBeVisible();
+    await expect(card('Unapproved').getByRole('button')).toBeEnabled();
+    await summary.click();
+    await panel.click('#quickNewChatBtn');
+    await panel.click('#convDrawerBtn');
+    await panel.locator('#convDrawer .conv-row-main').first().click();
+    await summary.click();
+    await expect(card('First').getByRole('button')).toBeEnabled();
+    await expect(card('Pending').getByRole('button')).toBeEnabled();
+    expect(requests).toBe(2);
+  } finally {
+    tool.resolve();
+    answer.resolve('Task finished.');
+    pending.resolve();
+    mock.setAgentScript([]);
+    await browserContext.unroute(url);
+    await panel.close();
+    await fixture.close();
+  }
+});
+
+test('tool calls fold during a run and the finished process folds above the answer', async ({
+  browserContext,
+  extensionId,
+}) => {
+  const { fixture, panel } = await openPanelOnFixture(
+    browserContext,
+    extensionId,
+  );
+  const answer = Promise.withResolvers<string>();
+  mock.setAgentScript(
+    [
+      {
+        name: 'get_page_overview',
+        args: {},
+        textBeforeCall: 'I will check the page.',
+      },
+      { name: 'read_page_as_markdown', args: {} },
+    ],
+    answer.promise,
+  );
+  try {
+    await panel.setViewportSize({ width: 320, height: 640 });
+    // Playwright's clock would freeze every later page in this shared context.
+    const setPanelTime = (time: number) =>
+      panel.evaluate((now) => {
+        Date.now = () => now;
+      }, time);
+    const start = Date.now();
+    await setPanelTime(start);
+    await panel.fill('#input', 'Check this page');
+    await panel.click('#sendBtn');
+
+    const log = panel.getByRole('log');
+    const progress = log.getByText('I will check the page.');
+    const calls = log.getByText('2 tool calls');
+    const overview = log.getByText('get_page_overview', { exact: true });
+    const read = log.getByText('read_page_as_markdown', { exact: true });
+    await expect(progress).toBeVisible();
+    await expect(calls).toBeVisible();
+    await expect(overview).toBeHidden();
+    await expect(read).toBeHidden();
+    await calls.click();
+    await expect(overview).toBeVisible();
+    await expect(read).toBeVisible();
+    await overview.click();
+    await expect(log.getByText(/"title": "Hibro e2e fixture"/)).toBeVisible();
+    await expect(
+      log.locator('summary', { hasText: 'get_page_overview' }),
+    ).toBeFocused();
+
+    // Finish with focus inside the group. Enter should reopen the steps.
+    await setPanelTime(start + 1_244_000);
+    answer.resolve('Task finished.');
+    const worked = log.getByText('Worked for 20m 44s');
+    const reply = log.getByText('Task finished.');
+    await expect(worked).toBeFocused();
+    await expect(reply).toBeVisible();
+    await expect(progress).toBeHidden();
+    await expect(read).toBeHidden();
+    await panel.keyboard.press('Enter');
+    await expect(progress).toBeVisible();
+    await expect(read).toBeVisible();
+    await read.click();
+    await expect(
+      log.getByText(/Readable fixture text for extraction/),
+    ).toBeVisible();
+    await worked.press('Enter');
+    await expect(read).toBeHidden();
+    await expect(reply).toBeVisible();
+
+    await panel.click('#quickNewChatBtn');
+    await panel.click('#convDrawerBtn');
+    await panel.locator('#convDrawer .conv-row-main').first().click();
+    await expect(worked).toBeVisible();
+    await expect(read).toBeHidden();
+    await panel.evaluate(() =>
+      chrome.storage.local.set({ hibroOptions: { language: 'zh-CN' } }),
+    );
+    await expect(log.getByText('用时 20 分 44 秒')).toBeVisible();
+  } finally {
+    answer.resolve('Task finished.');
+    mock.setAgentScript([]);
+    await panel.close();
+    await fixture.close();
+  }
+});
+
+for (const target of ['tool group', 'composer']) {
+  test(`the run folds with focus on the ${target}`, async ({
+    browserContext,
+    extensionId,
+  }) => {
+    const { fixture, panel } = await openPanelOnFixture(
+      browserContext,
+      extensionId,
+    );
+    const answer = Promise.withResolvers<string>();
+    mock.setAgentScript(
+      [{ name: 'get_page_overview', args: {} }],
+      answer.promise,
+    );
+    try {
+      const composer = panel.locator('#input');
+      await composer.fill('Inspect page');
+      await panel.click('#sendBtn');
+      const group = panel.getByText('1 tool call');
+      await group.focus();
+      if (target === 'composer') await composer.focus();
+      answer.resolve('Task finished.');
+      const summary = panel.getByText(/^Worked for /);
+      await expect(summary).toBeVisible();
+      await expect(target === 'composer' ? composer : summary).toBeFocused();
+    } finally {
+      answer.resolve('Task finished.');
+      mock.setAgentScript([]);
+      await panel.close();
+      await fixture.close();
+    }
+  });
+}
 
 test('copy action copies an assistant message', async ({
   browserContext,
@@ -4078,8 +4304,7 @@ test('agent types, presses a key, and clicks via tool calls', async ({
     { name: 'click', args: { id: 3 } },
   ]);
   // Dot-indicator invariants across the tool lifecycle: the dots fill dead air
-  // (run start, gaps between steps) but must never coexist with a running tool
-  // card, which already shows its own pulsing "Running" badge.
+  // (run start, gaps between steps) but never duplicate a running tool group.
   await panel.evaluate(() => {
     const w = window as unknown as {
       __sawDots: boolean;
@@ -4090,8 +4315,7 @@ test('agent types, presses a key, and clicks via tool calls', async ({
     new MutationObserver(() => {
       const dots = document.querySelector('.stream-dots');
       if (dots) w.__sawDots = true;
-      // The running tool card's pulsing "Running" dot is the only
-      // .animate-pulse element in the log.
+      // The summary and any expanded running tool use the same pulse class.
       if (dots && document.querySelector('.animate-pulse'))
         w.__sawDotsOverRunningTool = true;
     }).observe(document.getElementById('log')!, {
@@ -5635,6 +5859,53 @@ test('horizontal and vertical conversation scrollbars share style and thickness'
   await panel.close();
 });
 
+test('a long interrupted run reopens without a stale running indicator or a scroll jump', async ({
+  browserContext,
+  extensionId,
+}) => {
+  const panel = await browserContext.newPage();
+  await panel.setViewportSize({ width: 320, height: 480 });
+  await panel.goto(`chrome-extension://${extensionId}/src/options.html`);
+  await panel.evaluate(() => {
+    const now = Date.now();
+    return chrome.storage.local.set({
+      activeConversationId: 'interrupted',
+      hibroConversations: [
+        {
+          id: 'interrupted',
+          title: 'Check this page',
+          createdAt: now,
+          updatedAt: now,
+          messages: [
+            {
+              id: 'work',
+              role: 'assistant',
+              parts: Array.from({ length: 20 }, (_, i) => ({
+                type: 'tool-invocation',
+                toolCallId: String(i),
+                toolName: 'read_page_as_markdown',
+                state: i === 19 ? 'input-available' : 'output-available',
+                input: {},
+              })),
+            },
+          ],
+        },
+      ],
+    });
+  });
+  await panel.goto(`chrome-extension://${extensionId}/src/panel.html`);
+  const log = panel.getByRole('log');
+  const summary = log.getByText('Run details');
+  await expect(summary).toBeVisible();
+  await expect(log.getByText('read_page_as_markdown').first()).toBeHidden();
+  await summary.click();
+  await expect(log.getByText('Completed')).toHaveCount(19);
+  await expect(log.getByText('Interrupted')).toBeVisible();
+  await expect(log.getByText('Running')).toHaveCount(0);
+  await expect(summary).toBeInViewport();
+  await panel.close();
+});
+
 test('Tool output horizontal scrollbar matches the thin conversation scrollbar', async ({
   browserContext,
   extensionId,
@@ -5648,8 +5919,10 @@ test('Tool output horizontal scrollbar matches the thin conversation scrollbar',
   await panel.setViewportSize({ width: 320, height: 720 });
   await panel.goto(`chrome-extension://${extensionId}/src/panel.html`);
 
-  const card = panel.locator('#log details', { hasText: 'get_page_overview' });
-  const output = card.locator('pre');
+  const summary = panel.getByRole('button', { name: /Run details/ });
+  await expect(summary).toContainText('Error');
+  await summary.click();
+  const output = panel.locator('#log pre');
   await expect(output).toBeVisible();
   await expect
     .poll(() =>
@@ -5705,9 +5978,8 @@ test('Tool output horizontal scrollbar is visible only while that output scrolls
   await panel.setViewportSize({ width: 320, height: 720 });
   await panel.goto(`chrome-extension://${extensionId}/src/panel.html`);
 
-  const output = panel
-    .locator('#log details', { hasText: 'get_page_overview' })
-    .locator('pre');
+  await panel.getByText('Run details').click();
+  const output = panel.locator('#log pre');
   await expect(output).toBeVisible();
   const thumbColor = () =>
     output.evaluate(

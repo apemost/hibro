@@ -9,7 +9,7 @@ Hibro keeps settings and recent conversations in your browser. It sends messages
 Hibro saves:
 
 - Provider profiles, including API keys, model names, and server addresses.
-- Your 10 most recent conversations, including messages, reasoning, page reads and actions, provider-returned images, titles, timestamps, and the last page address used in each chat.
+- Your 10 most recent conversations, including messages, reasoning, page reads and actions, provider-returned images, titles, timestamps, run durations, and the last page address used in each chat.
 - Your skills, enabled/disabled choices, interface language, and translation language.
 - Your acceptance of the provider data-use notice.
 

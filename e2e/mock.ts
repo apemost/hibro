@@ -13,6 +13,8 @@ import http from 'node:http';
 export interface AgentScriptCall {
   name: string;
   args: Record<string, unknown>;
+  textBeforeCall?: string;
+  waitBeforeCall?: Promise<void>;
 }
 
 export interface MockServer {
@@ -35,7 +37,7 @@ export interface MockServer {
   // Replay a fixed tool-call sequence on the next run (turn = number of tool
   // results already fed back). Empty = keyword default: action-looking
   // messages get one scroll call, everything else answers directly.
-  setAgentScript(calls: AgentScriptCall[]): void;
+  setAgentScript(calls: AgentScriptCall[], answer?: Promise<string>): void;
   close(): Promise<void>;
 }
 
@@ -174,10 +176,15 @@ const sseDone = (res: http.ServerResponse) => {
 async function streamToolCall(
   res: http.ServerResponse,
   id: string,
-  name: string,
-  args: Record<string, unknown>,
+  { name, args, textBeforeCall, waitBeforeCall }: AgentScriptCall,
 ) {
   sseHead(res);
+  if (textBeforeCall) {
+    sseChunk(res, {
+      choices: [{ index: 0, delta: { content: textBeforeCall } }],
+    });
+  }
+  await waitBeforeCall;
   sseChunk(res, {
     choices: [
       {
@@ -346,6 +353,7 @@ export async function startMock(): Promise<MockServer> {
   const toolNames: string[][] = [];
   let imageRequests = 0;
   let agentScript: AgentScriptCall[] = [];
+  let scriptedAnswer: Promise<string> | undefined;
 
   // The next tool call to emit on this loop turn: the scripted call when one
   // is set, else the default scroll for action-looking messages on turn 0.
@@ -440,12 +448,7 @@ export async function startMock(): Promise<MockServer> {
         if (call) {
           if (parsed.stream) {
             stats.stream++;
-            await streamToolCall(
-              res,
-              `call_mock_${toolTurns}`,
-              call.name,
-              call.args,
-            );
+            await streamToolCall(res, `call_mock_${toolTurns}`, call);
           } else {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(
@@ -458,11 +461,12 @@ export async function startMock(): Promise<MockServer> {
         }
         if (toolTurns > 0) {
           // The turn after tool results: the final answer.
+          const answer = (await scriptedAnswer) ?? 'Task finished.';
           if (parsed.stream) {
             stats.stream++;
-            await streamTextChunks(res, ['Task finished.']);
+            await streamTextChunks(res, [answer]);
           } else {
-            json('Task finished.');
+            json(answer);
           }
           return;
         }
@@ -675,8 +679,9 @@ export async function startMock(): Promise<MockServer> {
     get imageRequests() {
       return imageRequests;
     },
-    setAgentScript: (calls: AgentScriptCall[]) => {
+    setAgentScript: (calls, answer) => {
       agentScript = calls;
+      scriptedAnswer = answer;
     },
     // server.close() alone waits for keep-alive connections (e.g. SSE fetches)
     // to drain; closeAllConnections() drops them so teardown doesn't hang.

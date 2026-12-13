@@ -415,8 +415,9 @@ async function handleSend(
       : []),
     `Current page overview:\n${JSON.stringify(overview, null, 2)}`,
   ].join('\n\n');
-  let full = '';
-  let sawImageAsset = false;
+  // The panel folds everything before the last tool card. Only visible
+  // output after that card counts as an answer (callSeq is 0 for plain chat).
+  let outputAfterCall: number | undefined;
   // Set when the run ended because stopWhen hit the step cap with the model
   // still calling tools (as opposed to finishing or being stopped).
   let cappedByStepLimit = false;
@@ -438,7 +439,7 @@ async function handleSend(
     });
     for await (const part of result.fullStream) {
       if (part.type === 'text-delta') {
-        full += part.text;
+        if (part.text.trim()) outputAfterCall = callSeq;
         emit({ type: 'part-delta', partType: 'text', delta: part.text });
       } else if (part.type === 'reasoning-delta') {
         emit({ type: 'part-delta', partType: 'reasoning', delta: part.text });
@@ -447,7 +448,7 @@ async function handleSend(
         const base64 = part.file.base64;
         const bytes = mediaType ? decodeImageBase64(base64, mediaType) : null;
         if (mediaType && bytes) {
-          sawImageAsset = true;
+          outputAfterCall = callSeq;
           emit({
             type: 'part-add',
             part: {
@@ -497,7 +498,7 @@ async function handleSend(
         text: `Reached the maximum number of steps (${MAX_AGENT_STEPS}); the task may be incomplete — send a follow-up to continue.`,
       },
     });
-  } else if (!full.trim() && !sawImageAsset) {
+  } else if (outputAfterCall !== callSeq) {
     emit({
       type: 'part-add',
       part: {

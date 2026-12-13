@@ -74,8 +74,25 @@ export interface PanelMessages {
   loadOnce: string;
   imageLoading: string;
   remoteImageLoadError: string;
+  toolCalls: (count: number) => string;
+  runDetails: string;
+  interrupted: string;
+  workedFor: (durationMs: number) => string;
   toolStatus: Record<ToolState, string>;
   localizeStatus: (status: string) => string;
+}
+
+function duration(ms: number, hour: string, minute: string, second: string) {
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return [
+    hours && `${hours}${hour}`,
+    (hours || minutes) && `${minutes}${minute}`,
+    `${total % 60}${second}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 const PANEL_MESSAGES: Record<UiLanguage, PanelMessages> = {
@@ -137,6 +154,11 @@ const PANEL_MESSAGES: Record<UiLanguage, PanelMessages> = {
     loadOnce: 'Load once',
     imageLoading: 'Loading image…',
     remoteImageLoadError: 'This image could not be loaded safely.',
+    toolCalls: (count) => (count === 1 ? '1 tool call' : `${count} tool calls`),
+    runDetails: 'Run details',
+    interrupted: 'Interrupted',
+    workedFor: (ms) =>
+      `Worked for ${ms < 1000 ? '<1s' : duration(ms, 'h', 'm', 's')}`,
     toolStatus: {
       'input-available': 'Running',
       'output-available': 'Completed',
@@ -201,6 +223,11 @@ const PANEL_MESSAGES: Record<UiLanguage, PanelMessages> = {
     loadOnce: '仅加载一次',
     imageLoading: '正在加载图片…',
     remoteImageLoadError: '无法安全加载此图片。',
+    toolCalls: (count) => `${count} 次工具调用`,
+    runDetails: '运行过程',
+    interrupted: '已中断',
+    workedFor: (ms) =>
+      `用时 ${ms < 1000 ? '不到 1 秒' : duration(ms, ' 小时', ' 分', ' 秒')}`,
     toolStatus: {
       'input-available': '运行中',
       'output-available': '已完成',

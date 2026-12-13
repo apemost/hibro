@@ -36,12 +36,12 @@ interface ChatState {
 
 type Action =
   | { type: 'send'; text: string }
-  | { type: 'stop' }
+  | { type: 'stop'; durationMs: number }
   | { type: 'idle' }
   | { type: 'hydrate'; messages: PanelMessage[]; activeId: string }
   | { type: 'new-chat'; activeId: string }
   | { type: 'switch'; messages: PanelMessage[]; activeId: string }
-  | PanelEvent;
+  | (PanelEvent & { durationMs?: number });
 
 const uid = (): string => crypto.randomUUID();
 
@@ -72,6 +72,28 @@ function replaceLast(
 }
 
 function reducer(state: ChatState, action: Action): ChatState {
+  // Record the time once, before an error adds a separate message or a
+  // local stop is acknowledged by the worker.
+  if (
+    state.status === 'streaming' &&
+    (action.type === 'run-end' ||
+      action.type === 'error' ||
+      action.type === 'stop')
+  ) {
+    const last = state.messages.at(-1);
+    if (
+      last?.role === 'assistant' &&
+      last.parts.some((p) => p.type === 'tool-invocation')
+    ) {
+      state = {
+        ...state,
+        messages: [
+          ...state.messages.slice(0, -1),
+          { ...last, durationMs: action.durationMs },
+        ],
+      };
+    }
+  }
   switch (action.type) {
     case 'send':
       return {
@@ -285,6 +307,7 @@ export function useHibroChat() {
   const [state, dispatch] = useReducer(reducer, initial);
   const [summaries, setSummaries] = useState<ConversationSummary[]>([]);
   const portRef = useRef<chrome.runtime.Port | null>(null);
+  const startedAtRef = useRef(0);
   const messagesRef = useRef<PanelMessage[]>(state.messages);
   const keepaliveRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -510,7 +533,11 @@ export function useHibroChat() {
     port.onMessage.addListener((event: PanelEvent) => {
       if (portRef.current !== port) return;
       trackAgentNavigation(event);
-      dispatch(event);
+      if (event.type === 'run-end' || event.type === 'error') {
+        dispatch({ ...event, durationMs: Date.now() - startedAtRef.current });
+      } else {
+        dispatch(event);
+      }
     });
     port.onDisconnect.addListener(() => {
       if (portRef.current !== port) return;
@@ -567,6 +594,7 @@ export function useHibroChat() {
       if (currentUrl) lastUrlRef.current = currentUrl;
       // Keep the startup restore from observing a stale pre-dispatch ref.
       hydratedRef.current = true;
+      startedAtRef.current = Date.now();
       dispatch({ type: 'send', text: trimmed });
       connect().postMessage({
         type: 'send',
@@ -585,7 +613,7 @@ export function useHibroChat() {
     } catch {
       // Port is gone; nothing to stop.
     }
-    dispatch({ type: 'stop' });
+    dispatch({ type: 'stop', durationMs: Date.now() - startedAtRef.current });
   }, []);
 
   // Save the current thread and stop its request before opening a new one.

@@ -7,8 +7,9 @@
 import { cn } from '@/lib/utils';
 import type { HibroPart } from '@/shared/protocol';
 import { usePanelI18n } from '@/panel/i18n';
+import { PartStreamingContext } from '@/panel/part-streaming';
 import type { ComponentProps } from 'react';
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 
 export type ToolPart = Extract<HibroPart, { type: 'tool-invocation' }>;
 
@@ -69,6 +70,8 @@ export type ToolProps = {
 /** Renders one tool call and its input or result. */
 export const Tool = ({ part, className }: ToolProps) => {
   const { messages } = usePanelI18n();
+  const streaming = useContext(PartStreamingContext);
+  const interrupted = !streaming && part.state === 'input-available';
   const body = part.state === 'output-error' ? part.errorText : part.output;
   const hasInput = part.input && Object.keys(part.input).length > 0;
   return (
@@ -77,18 +80,18 @@ export const Tool = ({ part, className }: ToolProps) => {
         'my-1 rounded-md border border-border p-2 text-sm',
         className,
       )}
-      open={part.state !== 'output-available'}
+      open={part.state === 'output-error'}
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 select-none">
         <span
           className={cn(
             'inline-block size-2 shrink-0 rounded-full',
-            statusDot[part.state],
+            interrupted ? 'bg-muted-foreground' : statusDot[part.state],
           )}
         />
-        <span className="font-medium">{part.toolName}</span>
-        <span className="text-xs text-muted-foreground">
-          {messages.toolStatus[part.state]}
+        <span className="font-medium wrap-anywhere">{part.toolName}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {interrupted ? messages.interrupted : messages.toolStatus[part.state]}
         </span>
       </summary>
       <div className="mt-2 space-y-2">
@@ -96,7 +99,9 @@ export const Tool = ({ part, className }: ToolProps) => {
           <ToolScrollArea>{JSON.stringify(part.input, null, 2)}</ToolScrollArea>
         )}
         {body !== undefined && body !== null && body !== '' && (
-          <ToolScrollArea>{String(body)}</ToolScrollArea>
+          <ToolScrollArea>
+            {typeof body === 'string' ? body : JSON.stringify(body, null, 2)}
+          </ToolScrollArea>
         )}
       </div>
     </details>

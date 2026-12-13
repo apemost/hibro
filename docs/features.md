@@ -12,7 +12,11 @@ When you move to another page, Hibro tells the model that the address changed. I
 
 ## Ask Hibro to act
 
-You can ask Hibro to click a button, fill in a field, scroll, follow a link, or open another page. Page reads and actions appear in expandable cards, including any errors.
+You can ask Hibro to click a button, fill in a field, scroll, follow a link, or open another page.
+
+While Hibro works, click the tool call count to see consecutive page reads and actions. When the run ends, the steps collapse into a single line above the answer. Click the elapsed time or **Run details** to review the steps, then expand a call to see its input and result. The summary flags errors even when collapsed.
+
+If the model finishes without a final answer, Hibro shows a notice below the summary. If you were using the keyboard to inspect a step, press Enter on the summary to reopen the steps.
 
 Use Stop to interrupt a request. Starting a new chat or switching conversations also stops it. Stop does not undo actions already taken. Review important changes before relying on them.
 
@@ -61,7 +65,7 @@ Click a finished message to open its copy action. Select text to copy just that 
 
 Hibro can display images returned directly by a provider when the provider and model support this response type. PNG, JPEG, and WebP images up to 5 MiB are supported and saved with the conversation.
 
-Image links in answers stay unloaded until you choose Load once. Review the full address shown on the card first: loading sends that address to the website and reveals your IP address. Downloaded images are not saved in conversation history, so you must load them again when you reopen it.
+Image links in answers stay unloaded until you choose Load once. Review the full address shown on the card first: loading sends that address to the website and reveals your IP address. Folding and reopening the steps keeps approved images loaded. Downloaded images are not saved in conversation history, so you must load them again when you reopen it.
 
 Remote images must use HTTPS and meet the same file limits. Some addresses and redirects are blocked. Diagrams, charts, and HTML previews cannot load remote images. See [image privacy](privacy.md#remote-image-requests) for the restrictions and their limits.
 
